@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Premium Habit Tracker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            primary: '#4F46E5',    // indigo
+            success: '#10B981',
+            danger:  '#EF4444',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Custom animations / overrides */
+    .streak-pop {
+      animation: pop 0.4s ease-out;
+    }
+    @keyframes pop {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.3); }
+      100% { transform: scale(1); }
+    }
+  </style>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen font-sans antialiased">
+
+  <!-- Header -->
+  <header class="border-b border-gray-800 bg-gray-900/80 backdrop-blur-md sticky top-0 z-10">
+    <div class="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between">
+      <h1 class="text-2xl font-bold">Habit Streak</h1>
+      <button id="theme-toggle" class="p-2 rounded-full hover:bg-gray-800">
+        <span class="sr-only">Toggle theme</span>
+        <!-- Sun / Moon SVG can go here -->
+      </button>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 py-8 grid gap-8 md:grid-cols-12">
+
+    <!-- Habits List (draggable) -->
+    <section class="md:col-span-5 space-y-6">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xl font-semibold">Your Habits</h2>
+        <button id="add-habit" class="bg-primary hover:bg-indigo-600 px-4 py-2 rounded-lg font-medium transition">
+          + New Habit
+        </button>
+      </div>
+
+      <ul id="habits-list" class="space-y-3 min-h-[200px]">
+        <!-- Habits rendered here via JS -->
+      </ul>
+    </section>
+
+    <!-- Calendar -->
+    <section class="md:col-span-7 space-y-6">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xl font-semibold">Progress Calendar</h2>
+        <div class="flex gap-3">
+          <button id="prev-month" class="p-2 hover:bg-gray-800 rounded">&larr;</button>
+          <span id="current-month" class="font-medium"></span>
+          <button id="next-month" class="p-2 hover:bg-gray-800 rounded">&rarr;</button>
+        </div>
+      </div>
+
+      <div id="calendar" class="grid grid-cols-7 gap-1 text-center text-sm bg-gray-900 rounded-xl p-4 border border-gray-800">
+        <!-- Day names + days rendered here -->
+      </div>
+
+      <div id="stats" class="grid grid-cols-2 gap-4 text-center">
+        <!-- Streak badges, summary etc -->
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Modal (add/edit habit) – hidden by default -->
+  <div id="habit-modal" class="fixed inset-0 bg-black/70 hidden items-center justify-center z-50">
+    <form id="habit-form" class="bg-gray-900 p-8 rounded-xl w-full max-w-md border border-gray-700 space-y-4">
+      <input type="hidden" id="habit-id" value="">
+      <div>
+        <label for="habit-name" class="block text-sm font-medium">Habit Name</label>
+        <input id="habit-name" class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 mt-1 focus:outline-none focus:ring-2 focus:ring-primary" required>
+      </div>
+      <div>
+        <label for="habit-desc" class="block text-sm font-medium">Description</label>
+        <textarea id="habit-desc" class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 mt-1 focus:outline-none focus:ring-2 focus:ring-primary" rows="3"></textarea>
+      </div>
+      <div>
+        <label for="habit-reminder" class="block text-sm font-medium">Reminder Time (HH:MM)</label>
+        <input id="habit-reminder" type="time" class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 mt-1 focus:outline-none focus:ring-2 focus:ring-primary">
+      </div>
+      <button type="submit" class="bg-primary w-full py-3 rounded-lg font-medium hover:bg-indigo-600 transition">Save Habit</button>
+      <button type="button" id="close-modal" class="w-full py-3 rounded-lg font-medium bg-gray-800 hover:bg-gray-700 transition">Cancel</button>
+    </form>
+  </div>
+
+  <!-- Day Details Modal -->
+  <div id="day-modal" class="fixed inset-0 bg-black/70 hidden items-center justify-center z-50">
+    <div class="bg-gray-900 p-8 rounded-xl w-full max-w-md border border-gray-700 space-y-4">
+      <h3 id="day-title" class="text-lg font-semibold"></h3>
+      <ul id="day-habits" class="space-y-3">
+        <!-- Habits for day -->
+      </ul>
+      <button id="close-day-modal" class="w-full py-3 rounded-lg font-medium bg-gray-800 hover:bg-gray-700 transition">Close</button>
+    </div>
+  </div>
+
+  <!-- Audio for reminder (subtle chime) -->
+  <audio id="reminder-sound" src="https://assets.codepen.io/605876/notification-chime.mp3" preload="auto"></audio>
+
+  <script>
+    // ────────────────────────────────────────────────
+    // Core State
+    // ────────────────────────────────────────────────
+    let state = {
+      habits: [],
+      theme: localStorage.getItem('theme') || 'dark',
+      currentMonth: new Date().getMonth(),
+      currentYear: new Date().getFullYear()
+    };
+
+    const habitsList = document.getElementById('habits-list');
+    const calendarEl = document.getElementById('calendar');
+    const modal = document.getElementById('habit-modal');
+    const form = document.getElementById('habit-form');
+    const habitIdInput = document.getElementById('habit-id');
+    const habitNameInput = document.getElementById('habit-name');
+    const habitDescInput = document.getElementById('habit-desc');
+    const habitReminderInput = document.getElementById('habit-reminder');
+    const dayModal = document.getElementById('day-modal');
+    const dayTitle = document.getElementById('day-title');
+    const dayHabits = document.getElementById('day-habits');
+
+    function saveState() {
+      localStorage.setItem('habitTracker', JSON.stringify(state));
+    }
+
+    function loadState() {
+      const saved = localStorage.getItem('habitTracker');
+      if (saved) state = JSON.parse(saved);
+      if (!state.theme) state.theme = 'dark';
+      document.documentElement.classList.toggle('dark', state.theme === 'dark');
+      // Ensure habits have completed and order
+      state.habits.forEach((h, i) => {
+        if (!h.completed) h.completed = {};
+        if (h.order === undefined) h.order = i;
+      });
+    }
+
+    // ────────────────────────────────────────────────
+    // Streak Calculation (core logic)
+    // ────────────────────────────────────────────────
+    function calculateStreaks(habit) {
+      const dates = Object.keys(habit.completed).sort();
+      let current = 0, longest = 0, streak = 0;
+      const today = new Date().toISOString().split('T')[0];
+
+      for (let i = 0; i < dates.length; i++) {
+        const date = dates[i];
+        if (new Date(date) > new Date(today)) break;
+        if (habit.completed[date]) {
+          streak++;
+          current = (date === today || (i > 0 && new Date(dates[i-1]).getTime() + 86400000 === new Date(date).getTime())) ? streak : 1;
+          longest = Math.max(longest, current);
+        } else {
+          streak = 0;
+          current = 0;
+        }
+      }
+
+      return { current, longest };
+    }
+
+    // ────────────────────────────────────────────────
+    // Render Habits List + Drag & Drop
+    // ────────────────────────────────────────────────
+    function renderHabits() {
+      habitsList.innerHTML = '';
+      state.habits.sort((a,b) => a.order - b.order).forEach(h => {
+        const { current, longest } = calculateStreaks(h);
+        const li = document.createElement('li');
+        li.draggable = true;
+        li.dataset.id = h.id;
+        li.className = 'bg-gray-800 p-4 rounded-lg flex items-center justify-between hover:bg-gray-700 transition group cursor-grab active:cursor-grabbing';
+        li.innerHTML = `
+          <div>
+            <div class="font-medium">${h.name}</div>
+            <div class="text-sm text-gray-400">Streak: <span class="text-success font-bold streak-pop">${current}</span> / Longest: ${longest}</div>
+            ${h.reminderTime ? `<div class="text-sm text-gray-400">Reminder: ${h.reminderTime}</div>` : ''}
+          </div>
+          <div class="flex gap-3 opacity-0 group-hover:opacity-100 transition">
+            <button onclick="markToday('${h.id}')" class="text-green-400 hover:text-green-300">✓ Today</button>
+            <button onclick="editHabit('${h.id}')" class="text-gray-400 hover:text-gray-200">Edit</button>
+            <button onclick="deleteHabit('${h.id}')" class="text-red-400 hover:text-red-300">Delete</button>
+          </div>
+        `;
+        habitsList.appendChild(li);
+      });
+
+      initDragAndDrop();
+    }
+
+    function initDragAndDrop() {
+      const items = Array.from(habitsList.querySelectorAll('li'));
+      items.forEach(item => {
+        item.addEventListener('dragstart', e => {
+          item.classList.add('opacity-50');
+          e.dataTransfer.setData('text/plain', item.dataset.id);
+        });
+        item.addEventListener('dragend', () => item.classList.remove('opacity-50'));
+        item.addEventListener('dragover', e => e.preventDefault());
+        item.addEventListener('drop', e => {
+          e.preventDefault();
+          const draggedId = e.dataTransfer.getData('text/plain');
+          const targetId = item.dataset.id;
+          if (draggedId === targetId) return;
+          const draggedIndex = state.habits.findIndex(h => h.id === draggedId);
+          const targetIndex = state.habits.findIndex(h => h.id === targetId);
+          // Swap orders
+          const temp = state.habits[draggedIndex].order;
+          state.habits[draggedIndex].order = state.habits[targetIndex].order;
+          state.habits[targetIndex].order = temp;
+          saveState();
+          renderHabits();
+        });
+      });
+    }
+
+    // ────────────────────────────────────────────────
+    // Habit CRUD
+    // ────────────────────────────────────────────────
+    function addOrUpdateHabit(e) {
+      e.preventDefault();
+      const id = habitIdInput.value || Date.now().toString();
+      const existing = state.habits.find(h => h.id === id);
+      const habit = existing || { id, completed: {}, order: state.habits.length };
+      habit.name = habitNameInput.value;
+      habit.description = habitDescInput.value;
+      habit.reminderTime = habitReminderInput.value || null;
+
+      if (!existing) state.habits.push(habit);
+      saveState();
+      renderHabits();
+      renderCalendar();
+      modal.classList.add('hidden');
+      form.reset();
+      habitIdInput.value = '';
+    }
+
+    function editHabit(id) {
+      const habit = state.habits.find(h => h.id === id);
+      if (!habit) return;
+      habitIdInput.value = id;
+      habitNameInput.value = habit.name;
+      habitDescInput.value = habit.description || '';
+      habitReminderInput.value = habit.reminderTime || '';
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function deleteHabit(id) {
+      if (confirm('Delete this habit?')) {
+        state.habits = state.habits.filter(h => h.id !== id);
+        saveState();
+        renderHabits();
+        renderCalendar();
+      }
+    }
+
+    function markToday(id) {
+      const today = new Date().toISOString().split('T')[0];
+      markHabit(id, today);
+    }
+
+    function markHabit(habitId, date) {
+      const habit = state.habits.find(h => h.id === habitId);
+      if (!habit) return;
+      habit.completed[date] = !habit.completed[date];
+      saveState();
+      renderHabits();
+      renderCalendar();
+      if (dayModal.classList.contains('flex')) showDayDetails(date); // Refresh day modal if open
+    }
+
+    // ────────────────────────────────────────────────
+    // Calendar (monthly grid with habit status)
+    // ────────────────────────────────────────────────
+    function renderCalendar() {
+      const date = new Date(state.currentYear, state.currentMonth, 1);
+      const monthName = date.toLocaleString('default', { month: 'long', year: 'numeric' });
+      document.getElementById('current-month').textContent = monthName;
+
+      calendarEl.innerHTML = `
+        <div class="font-bold text-gray-400">Sun</div>
+        <div class="font-bold text-gray-400">Mon</div>
+        <div class="font-bold text-gray-400">Tue</div>
+        <div class="font-bold text-gray-400">Wed</div>
+        <div class="font-bold text-gray-400">Thu</div>
+        <div class="font-bold text-gray-400">Fri</div>
+        <div class="font-bold text-gray-400">Sat</div>
+      `;
+
+      // Empty days before 1st
+      const firstDay = date.getDay();
+      for (let i = 0; i < firstDay; i++) {
+        calendarEl.innerHTML += `<div></div>`;
+      }
+
+      // Days of month
+      const todayStr = new Date().toISOString().split('T')[0];
+      const daysInMonth = new Date(state.currentYear, state.currentMonth + 1, 0).getDate();
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dayStr = `${state.currentYear}-${String(state.currentMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+        let bg = 'bg-gray-800';
+        let text = 'text-gray-300';
+
+        // Aggregate completion: count completed habits / total
+        const completedCount = state.habits.reduce((acc, h) => acc + (h.completed[dayStr] ? 1 : 0), 0);
+        const totalHabits = state.habits.length;
+        if (totalHabits > 0) {
+          if (completedCount === totalHabits) bg = 'bg-success/70';
+          else if (completedCount > 0) bg = 'bg-yellow-600/70';
+          else if (dayStr < todayStr) bg = 'bg-danger/70';
+        }
+
+        if (dayStr === todayStr) {
+          text = 'text-white font-bold';
+          bg += ' ring-2 ring-primary';
+        } else if (dayStr > todayStr) {
+          bg = 'bg-gray-900/50';
+          text = 'text-gray-500';
+        }
+
+        const dayDiv = document.createElement('div');
+        dayDiv.className = `p-3 rounded-lg ${bg} ${text} hover:bg-gray-700 cursor-pointer transition min-h-[80px] flex flex-col items-center justify-center`;
+        dayDiv.innerHTML = `<span>${d}</span><span class="text-xs">${completedCount}/${totalHabits}</span>`;
+        dayDiv.addEventListener('click', () => showDayDetails(dayStr));
+        calendarEl.appendChild(dayDiv);
+      }
+    }
+
+    function showDayDetails(date) {
+      dayTitle.textContent = `Habits for ${date}`;
+      dayHabits.innerHTML = '';
+      state.habits.forEach(h => {
+        const li = document.createElement('li');
+        li.className = 'flex items-center justify-between';
+        li.innerHTML = `
+          <span>${h.name}</span>
+          <button onclick="markHabit('${h.id}', '${date}')" class="text-sm ${h.completed[date] ? 'text-success' : 'text-gray-400'} hover:text-white">
+            ${h.completed[date] ? 'Completed ✓' : 'Mark Complete'}
+          </button>
+        `;
+        dayHabits.appendChild(li);
+      });
+      dayModal.classList.remove('hidden');
+      dayModal.classList.add('flex');
+    }
+
+    // ────────────────────────────────────────────────
+    // Month Navigation
+    // ────────────────────────────────────────────────
+    document.getElementById('prev-month').addEventListener('click', () => {
+      if (state.currentMonth === 0) {
+        state.currentMonth = 11;
+        state.currentYear--;
+      } else {
+        state.currentMonth--;
+      }
+      renderCalendar();
+    });
+
+    document.getElementById('next-month').addEventListener('click', () => {
+      if (state.currentMonth === 11) {
+        state.currentMonth = 0;
+        state.currentYear++;
+      } else {
+        state.currentMonth++;
+      }
+      renderCalendar();
+    });
+
+    // ────────────────────────────────────────────────
+    // Theme Toggle
+    // ────────────────────────────────────────────────
+    document.getElementById('theme-toggle').addEventListener('click', () => {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.classList.toggle('dark');
+      saveState();
+    });
+
+    // ────────────────────────────────────────────────
+    // Modal Handlers
+    // ────────────────────────────────────────────────
+    form.addEventListener('submit', addOrUpdateHabit);
+
+    document.getElementById('add-habit').addEventListener('click', () => {
+      habitIdInput.value = '';
+      form.reset();
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    });
+
+    document.getElementById('close-modal').addEventListener('click', () => modal.classList.add('hidden'));
+
+    modal.addEventListener('click', e => {
+      if (e.target === modal) modal.classList.add('hidden');
+    });
+
+    document.getElementById('close-day-modal').addEventListener('click', () => dayModal.classList.add('hidden'));
+
+    dayModal.addEventListener('click', e => {
+      if (e.target === dayModal) dayModal.classList.add('hidden');
+    });
+
+    // ────────────────────────────────────────────────
+    // Init
+    // ────────────────────────────────────────────────
+    loadState();
+    renderHabits();
+    renderCalendar();
+
+    // TODO: Implement timers/notifications, midnight reset, more animations
+  </script>
+</body>
+</html>
